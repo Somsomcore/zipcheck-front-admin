@@ -7,22 +7,32 @@ import com.kakao.sdk.common.util.Utility
 import com.kakao.vectormap.KakaoMapSdk
 import com.navercorp.nid.NaverIdLoginSDK
 import com.zipcheck.android.R
+import com.zipcheck.android.ui.Fraud.TokenStore
+import com.zipcheck.android.ui.network.RetrofitClient
+import com.zipcheck.android.ui.network.TestTokenRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class ZipCheckApplication : Application() {
-
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     override fun onCreate() {
         super.onCreate()
-
-        val nativeAppKey = getString(R.string.NATIVE_APP_KEY)
-        KakaoSdk.init(this, nativeAppKey)
-        KakaoMapSdk.init(this, nativeAppKey)
-        val keyHash = Utility.getKeyHash(this)
-        Log.d("KAKAO_KEY_HASH", "keyHash = $keyHash")
-        NaverIdLoginSDK.initialize(
-            this,
-            getString(R.string.Naver_Client_ID),
-            getString(R.string.Naver_Client_SECRET),
-            getString(R.string.Naver_App_Name)
-        )
+        appScope.launch {
+            runCatching {
+                val res = RetrofitClient.authService.getTestToken(
+                    TestTokenRequest(userId = 6L, email = "admin@gmail.com")
+                )
+                if (res.isSuccess) {
+                    TokenStore.accessToken = res.result.accessToken
+                    Log.d("ZipcheckApp", "AccessToken set.")
+                } else {
+                    Log.e("ZipcheckApp", "Token fail: ${res.message}")
+                }
+            }.onFailure { e ->
+                Log.e("ZipcheckApp", "Token exception", e)
+            }
+        }
     }
 }

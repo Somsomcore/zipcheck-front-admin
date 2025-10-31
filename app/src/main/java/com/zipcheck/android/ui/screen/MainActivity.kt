@@ -75,6 +75,7 @@ import androidx.compose.ui.zIndex
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.zipcheck.android.data.RiskAnalysis.RiskAnalysisResult
+import com.zipcheck.android.ui.Fraud.FraudRegInquiryDetailViewModel
 import com.zipcheck.android.ui.component.BottomNavItem
 import com.zipcheck.android.ui.component.BottomNavigationBar
 import com.zipcheck.android.ui.component.RiskAnalysisList
@@ -89,6 +90,11 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.LocalDate
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zipcheck.android.ui.Fraud.FraudRegInquiryViewModel
+import com.zipcheck.android.ui.Fraud.ReportRepository
+import com.zipcheck.android.ui.Fraud.SimpleFactory
+import com.zipcheck.android.ui.network.RetrofitClient
 
 class MainActivity : ComponentActivity() {
     @RequiresApi(Build.VERSION_CODES.O)
@@ -124,7 +130,7 @@ class MainActivity : ComponentActivity() {
                     // NavController로 화면 전환 설정
                     NavHost(
                         navController = navController,
-                        startDestination = "login_screen", //main_screen
+                        startDestination = "fraudRegInquiry?showPopup=false", //main_screen
                         modifier = Modifier
                             .padding(innerPadding)
                             .fillMaxSize()
@@ -135,13 +141,6 @@ class MainActivity : ComponentActivity() {
                                 showBottomBar.value = false
                             }
                             LoginScreen(navController = navController)
-                        }
-                        //LoginScreen_name route
-                        composable("login_screen_name") {
-                            LaunchedEffect(Unit) {
-                                showBottomBar.value = false
-                            }
-                            NameInputScreen(navController = navController)
                         }
                         composable(
                             route = "login_screen_telecom/{name}",
@@ -157,18 +156,75 @@ class MainActivity : ComponentActivity() {
                                 navController.popBackStack()
                             }
                         }
-                        composable("fraud_reg_inquiry_detail") {
-                            FraudRegInquiryDetailScreen(navController = navController)
+                        composable(
+                            "fraudRegInquiryDetail/{reportId}",
+                            arguments = listOf(navArgument("reportId") { type = NavType.LongType })
+                        ) { backStackEntry ->
+                            LaunchedEffect(Unit) { showBottomBar.value = false }
+
+                            val reportId = backStackEntry.arguments?.getLong("reportId") ?: -1L
+
+                            // ✅ 공통 토큰 제공자 (로그인 붙이면 "Bearer $token" 리턴하게 바꿔주면 됨)
+                            val tokenProvider: () -> String = { "" }
+
+                            // ✅ remember로 repo 재생성 방지 + tokenProvider 전달
+                            val detailRepo = remember {
+                                ReportRepository(
+                                    api = RetrofitClient.reportApi,
+                                    tokenProvider = tokenProvider
+                                )
+                            }
+
+                            val dvm: FraudRegInquiryDetailViewModel = viewModel(
+                                factory = SimpleFactory {
+                                    FraudRegInquiryDetailViewModel(
+                                        repo = detailRepo,
+                                        baseUrl = RetrofitClient.BASE_URL,
+                                        // ViewModel 쪽에서도 토큰 함수 필요하면 그대로 넘겨줌
+                                        tokenProvider = tokenProvider
+                                    )
+                                }
+                            )
+
+                            FraudRegInquiryDetailScreen(
+                                navController = navController,
+                                reportId = reportId,
+                                viewModel = dvm
+                            )
                         }
                         composable(
                             route = "fraudRegInquiry?showPopup={showPopup}",
-                            arguments = listOf(
-                                navArgument("showPopup") { defaultValue = "false" }
-                            )
+                            arguments = listOf(navArgument("showPopup") { defaultValue = "false" })
                         ) { backStackEntry ->
+                            LaunchedEffect(Unit) { showBottomBar.value = false }
+
                             val showPopup = backStackEntry.arguments?.getString("showPopup") == "true"
-                            FraudRegInquiryScreen(navController, showPopup)
+
+                            // ✅ 동일한 tokenProvider 재사용
+                            val tokenProvider: () -> String = { "" }
+
+                            // ✅ remember로 repo 고정 + tokenProvider 전달
+                            val listRepo = remember {
+                                ReportRepository(
+                                    api = RetrofitClient.reportApi,
+                                    tokenProvider = tokenProvider
+                                )
+                            }
+
+                            val vm: FraudRegInquiryViewModel = viewModel(
+                                factory = SimpleFactory {
+                                    FraudRegInquiryViewModel(listRepo)
+                                }
+                            )
+
+                            FraudRegInquiryScreen(
+                                navController = navController,
+                                showPopup = showPopup,
+                                viewModel = vm
+                            )
                         }
+
+
 
                         // MainScreen route
                         composable("main_screen") {

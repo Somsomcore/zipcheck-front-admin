@@ -40,8 +40,6 @@ import com.navercorp.nid.NaverIdLoginSDK
 import com.navercorp.nid.oauth.OAuthLoginCallback
 import com.zipcheck.android.ui.network.AuthService
 import com.zipcheck.android.ui.network.RetrofitClient
-import com.zipcheck.android.ui.network.SocialLoginRequest
-import com.zipcheck.android.ui.network.SocialLoginResponse
 import kotlinx.coroutines.launch
 import retrofit2.Call
 import retrofit2.Response
@@ -120,7 +118,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(40.dp))
 
-            // 카카오 로그인 버튼
             Image(
                 painter = painterResource(id = R.drawable.icon_kakao),
                 contentDescription = "카카오 로그인",
@@ -129,31 +126,17 @@ fun LoginScreen(navController: NavController) {
                     .fillMaxWidth()
                     .height(50.dp)
                     .clickable {
-                        // 카카오톡이 설치되어 있으면 카카오톡으로 로그인, 아니면 카카오계정으로 로그인
-                        if (UserApiClient.instance.isKakaoTalkLoginAvailable(context)) {
-                            UserApiClient.instance.loginWithKakaoTalk(context) { token, error ->
-                                if (error != null) {
-                                    // 사용자가 로그인 취소했는지 확인
-                                    if (error is ClientError && error.reason == ClientErrorCause.Cancelled) {
-                                        Toast.makeText(context, "로그인이 취소되었습니다.", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "카카오 로그인 실패: ${error.message}", Toast.LENGTH_SHORT).show()
-                                    }
-                                } else if (token != null) {
-                                    // ✅ 카카오톡 로그인 성공
-                                    handleKakaoLogin(token.accessToken, service, context, navController)
-                                }
-                            }
-                        } else {
-                            // 카카오톡이 없으면 바로 카카오 계정으로 로그인 시도
-                            loginWithKakaoAccount(context, service, navController)
+                        // ✅ 실제 로그인 대신 바로 fraudRegInquiry로 이동
+                        navController.navigate("fraudRegInquiry?showPopup=false") {
+                            launchSingleTop = true
+                            popUpTo("login_screen") { inclusive = true }
                         }
                     }
             )
 
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 네이버 로그인 버튼
             Image(
                 painter = painterResource(id = R.drawable.icon_naver),
                 contentDescription = "네이버 로그인",
@@ -162,127 +145,15 @@ fun LoginScreen(navController: NavController) {
                     .fillMaxWidth()
                     .height(50.dp)
                     .clickable {
-                        NaverIdLoginSDK.authenticate(context, object : OAuthLoginCallback {
-                            override fun onSuccess() {
-                                val accessToken = NaverIdLoginSDK.getAccessToken()
-                                if (accessToken != null) {
-                                    handleNaverLogin(accessToken, service, context, navController)
-                                } else {
-                                    Toast.makeText(context, "토큰을 가져올 수 없습니다.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-
-                            override fun onFailure(httpStatus: Int, message: String) {
-                                Toast.makeText(context, "네이버 로그인 실패: $message", Toast.LENGTH_SHORT).show()
-                            }
-
-                            override fun onError(errorCode: Int, message: String) {
-                                Toast.makeText(context, "네이버 로그인 에러: $message", Toast.LENGTH_SHORT).show()
-                            }
-                        })
+                        // ✅ 네이버 로그인도 그냥 바로 fraudRegInquiry로 이동
+                        navController.navigate("fraudRegInquiry?showPopup=false") {
+                            launchSingleTop = true
+                            popUpTo("login_screen") { inclusive = true }
+                        }
                     }
             )
 
             Spacer(modifier = Modifier.weight(2f)) // 화면 하단과 버튼 사이 여유 공간
         }
     }
-}
-
-// 카카오 계정(웹)으로 로그인하는 공통 처리 함수
-private fun loginWithKakaoAccount(
-    context: Context,
-    service: AuthService,
-    navController: NavController
-) {
-    UserApiClient.instance.loginWithKakaoAccount(context) { token, error ->
-        if (error != null) {
-            Toast.makeText(context, "카카오 로그인 실패: ${error.message}", Toast.LENGTH_SHORT).show()
-        } else if (token != null) {
-            handleKakaoLogin(token.accessToken, service, context, navController)
-        }
-    }
-}
-
-private fun handleKakaoLogin(
-    accessToken: String,
-    service: AuthService,
-    context: Context,
-    navController: NavController
-) {
-    val request = SocialLoginRequest("KAKAO", accessToken)
-
-    service.socialLogin(request).enqueue(object : retrofit2.Callback<SocialLoginResponse> {
-        override fun onResponse(call: Call<SocialLoginResponse>, response: Response<SocialLoginResponse>) {
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body?.isSuccess == true) {
-                    val user = body.result?.user
-                    if (user?.name.isNullOrBlank()) {
-                        navController.navigate("login_screen_name")
-                    } else {
-                        Toast.makeText(context, "로그인 성공!", Toast.LENGTH_SHORT).show()
-                        val sharedPrefs = context.getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
-                        with(sharedPrefs.edit()) {
-                            putString("accessToken", body.result?.accessToken)
-                            putString("refreshToken", body.result?.refreshToken)
-                            apply()
-                        }
-                        navController.navigate("main_screen") {
-                            popUpTo("login") { inclusive = true }
-                        }
-                    }
-                } else {
-                    Toast.makeText(context, "로그인 실패: ${body?.message}", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(context, "응답 오류", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun onFailure(call: Call<SocialLoginResponse>, t: Throwable) {
-            Toast.makeText(context, "네트워크 오류: ${t.message}", Toast.LENGTH_SHORT).show()
-        }
-    })
-}
-
-private fun handleNaverLogin(
-    accessToken: String,
-    service: AuthService,
-    context: Context,
-    navController: NavController
-) {
-    val request = SocialLoginRequest("NAVER", accessToken)
-
-    service.socialLogin(request).enqueue(object : retrofit2.Callback<SocialLoginResponse> {
-        override fun onResponse(call: Call<SocialLoginResponse>, response: Response<SocialLoginResponse>) {
-            if (response.isSuccessful) {
-                val body = response.body()
-                if (body?.isSuccess == true) {
-                    val user = body.result?.user
-                    if (user?.name.isNullOrBlank()) {
-                        navController.navigate("login_screen_name")
-                    } else {
-                        Toast.makeText(context, "네이버 로그인 성공!", Toast.LENGTH_SHORT).show()
-                        val sharedPrefs = context.getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
-                        with(sharedPrefs.edit()) {
-                            putString("accessToken", body.result?.accessToken)
-                            putString("refreshToken", body.result?.refreshToken)
-                            apply()
-                        }
-                        navController.navigate("main_screen") {
-                            popUpTo("login") { inclusive = true }
-                        }
-                    }
-                } else {
-                    Toast.makeText(context, "로그인 실패: ${body?.message}", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(context, "응답 오류", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        override fun onFailure(call: Call<SocialLoginResponse>, t: Throwable) {
-            Toast.makeText(context, "네트워크 오류: ${t.message}", Toast.LENGTH_SHORT).show()
-        }
-    })
 }
