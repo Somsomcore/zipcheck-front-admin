@@ -36,7 +36,7 @@ data class ReportSummary(
 data class ReportDetailResult(
     @SerializedName("reportId") val reportId: Long,
     @SerializedName("name") val name: String,
-    @SerializedName("addr") val addr: String,
+    @SerializedName("addr") val addr: String?,
     @SerializedName("addrDetail") val addrDetail: String?,
     @SerializedName("classification") val classification: Int,
     @SerializedName("contractType") val contractType: Int,

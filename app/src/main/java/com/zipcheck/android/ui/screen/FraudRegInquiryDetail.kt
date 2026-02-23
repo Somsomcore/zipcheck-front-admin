@@ -1,6 +1,12 @@
 package com.zipcheck.android.ui.screen
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -57,14 +62,14 @@ import android.util.Log
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.viewinterop.AndroidView
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.KakaoMapReadyCallback
+import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
 import com.kakao.vectormap.camera.CameraUpdateFactory
-import com.zipcheck.android.ui.Fraud.ReportDetailResult // Assumes FraudDetail is ReportDetailResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 
@@ -108,7 +113,7 @@ fun FraudRegInquiryDetailScreen(
                 .padding(paddingValues)
         ) {
             // 지도 자리(외부 SDK 제거한 플레이스홀더)
-            MapPlaceholder()
+            MapSection(viewModel)
 
             if (showSheet) {
                 ModalBottomSheet(
@@ -302,23 +307,114 @@ fun FraudRegInquiryDetailScreen(
 }
 
 /** 지도 플레이스홀더(외부 SDK 의존 제거용) */
+@OptIn(ExperimentalPermissionsApi::class)
 @Composable
 private fun MapPlaceholder() {
+    val context = LocalContext.current
+
+    // 1. MapView 인스턴스를 remember로 유지
+    val mapView = remember {
+        MapView(context)
+    }
+    val locationManager = remember {
+        context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    }
+
+    val perms = rememberMultiplePermissionsState(
+        listOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+    )
+
+    var kakaoMap by remember { mutableStateOf<KakaoMap?>(null) }
+
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp)
-            .background(SectionGray),
+            .height(220.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text("지도 영역", color = PlaceholderGray)
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { mapView } // MapView 인스턴스 반환
+        )
+
+        // 2. DisposableEffect로 MapView 생명주기 관리
+        DisposableEffect(perms.allPermissionsGranted) {
+            if (perms.allPermissionsGranted) { // 위치 권한 부여된 경우
+                // 화면 진입 시 MapView 시작
+                mapView.start(
+                    object : MapLifeCycleCallback() {
+                        override fun onMapDestroy() {
+                            Log.d("MapScreen", "Kakao Map Destroyed")
+                        }
+
+                        override fun onMapError(error: Exception?) {
+                            Log.e("MapScreen", "Kakao Map Error: ${error?.message}", error)
+                        }
+                    },
+                    object : KakaoMapReadyCallback() {
+                        @SuppressLint("MissingPermission")
+                        override fun onMapReady(map: KakaoMap) {
+                            kakaoMap = map
+
+                            // 위치 업데이트를 요청하고, 위치가 업데이트되면 맵을 이동시킵니다.
+                            locationManager.requestLocationUpdates(
+                                LocationManager.GPS_PROVIDER,
+                                1000L, 10f,
+                                object :
+                                    LocationListener { // DisposableEffect 내에서 새로운 Listener를 정의하여 map을 캡처
+                                    override fun onLocationChanged(location: Location) {
+                                        val newPosition =
+                                            LatLng.from(location.latitude, location.longitude)
+                                        map.moveCamera(
+                                            CameraUpdateFactory.newCenterPosition(
+                                                newPosition
+                                            )
+                                        )
+                                        Log.d("Location", "위치 업데이트: $newPosition")
+                                    }
+
+                                    override fun onProviderEnabled(provider: String) {}
+                                    override fun onProviderDisabled(provider: String) {}
+                                }
+                            )
+
+                            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { last ->
+                                val init = LatLng.from(last.latitude, last.longitude)
+                                map.moveCamera(CameraUpdateFactory.newCenterPosition(init))
+                            }
+                        }
+                    }
+                )
+            }
+
+            // Composable이 화면에서 제거될 때 정리
+            onDispose {
+                mapView.resume()
+                mapView.pause()
+            }
+        }
+
+        // 3) 권한 없을 때는 UI만 보여주고, 버튼으로 재요청(자동 호출 금지!)
+        if (!perms.allPermissionsGranted) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("지도와 현재 위치를 표시하려면 위치 권한이 필요합니다.")
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { perms.launchMultiplePermissionRequest() }) {
+                        Text("권한 허용하기")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun AddressSection(
     reportStatus: String,
-    addressRoad: String,
+    addressRoad: String?,
     addressDetail: String
 ) {
     Column(modifier = Modifier.padding(top = 20.dp)) {
@@ -334,13 +430,15 @@ private fun AddressSection(
             )
             Spacer(Modifier.height(0.dp))
             Column(modifier = Modifier.padding(start = 10.dp)) {
-                Text(
-                    text = addressRoad,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = LightBlack
+                if (addressRoad != null) {
+                    Text(
+                        text = addressRoad,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = LightBlack
+                        )
                     )
-                )
+                }
                 Text(
                     text = addressDetail,
                     style = MaterialTheme.typography.bodyLarge.copy(
@@ -521,7 +619,7 @@ private fun BottomActionButtons(
     }
 }
 @Composable
-fun MapSection(detail: ReportDetailResult) {
+fun MapSection(viewModel: FraudRegInquiryDetailViewModel) {
     val context = LocalContext.current
 
     // 1) MapView는 remember로 1회만 생성
@@ -529,18 +627,24 @@ fun MapSection(detail: ReportDetailResult) {
 
     // 2) 주소를 위경도로 바꿔서 카메라 이동 (기본은 서울시청)
     var targetLatLng by remember {
+        // detail이 null이 아님을 보장하므로, 초기값으로 해당 주소의 좌표 계산을 시작합니다.
         mutableStateOf(com.kakao.vectormap.LatLng.from(37.5665, 126.9780))
     }
+    val detail = viewModel.ui.collectAsStateWithLifecycle().value.detail
 
-    // 주소 → 좌표 변환 (IO에서 처리)
-    LaunchedEffect(detail.addr) {
+    // 4) 주소 → 좌표 변환 (IO에서 처리) - detail.addr이 변경될 때만 실행
+    LaunchedEffect(detail?.addr) {
+        val address = detail?.addr // detail이 null이 아님을 확인했으므로 안전하게 접근 가능
+
         runCatching {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 Geocoder(context, Locale.getDefault())
-                    .getFromLocationName(detail.addr, 1)
+                    .getFromLocationName(address ?: "인천광역시 중구", 1)
             }?.firstOrNull()?.let { addr ->
                 targetLatLng = com.kakao.vectormap.LatLng.from(addr.latitude, addr.longitude)
-            }
+            } ?: Log.w("MapSection", "Geocoding failed for address: $address")
+        }.onFailure { e ->
+            Log.e("MapSection", "Geocoding exception for $address: ${e.message}", e)
         }
     }
 

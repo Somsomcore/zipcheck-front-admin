@@ -96,15 +96,6 @@ fun FraudRegInquiryScreen(
     Scaffold(
         topBar = { CustomTopBar(title = "사기 접수 수락", navController = navController) },
         containerColor = White,
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = PdfGrey,
-                    contentColor = Color.White
-                )
-            }
-        }
     ) { paddingValues ->
         Column(
             modifier = Modifier
