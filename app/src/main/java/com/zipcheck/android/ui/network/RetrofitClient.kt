@@ -1,5 +1,6 @@
 package com.zipcheck.android.ui.network
 
+import com.zipcheck.android.data.api.AuthService
 import com.zipcheck.android.ui.Fraud.AuthInterceptor
 import com.zipcheck.android.ui.Fraud.ReportApi
 import com.zipcheck.android.ui.Fraud.TokenAuthenticator
@@ -11,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
     const val BASE_URL =
-        "http://default-zipcheck-service-e1cc1-111600641-5f88f4b7229b.kr.lb.naverncp.com/"
+        "http://172.30.1.100:8080/"
 
     private val logger = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BODY

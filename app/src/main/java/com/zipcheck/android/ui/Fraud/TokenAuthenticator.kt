@@ -1,7 +1,7 @@
 package com.zipcheck.android.ui.Fraud
 
-import com.zipcheck.android.ui.network.AuthService
-import com.zipcheck.android.ui.network.TestTokenRequest
+import com.zipcheck.android.data.api.AuthService
+import com.zipcheck.android.data.api.TestTokenRequest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Authenticator
@@ -16,8 +16,8 @@ class TokenAuthenticator(
 
     companion object {
         // 항상 이 테스트 계정으로
-        const val USER_ID = 6L
-        const val EMAIL = "admin@gmail.com"
+        const val USER_ID = 2
+        const val EMAIL = "hs@naver.com"
     }
 
     override fun authenticate(route: Route?, response: Response): Request? {
@@ -31,23 +31,41 @@ class TokenAuthenticator(
         }
 
         return try {
-            // suspend 호출을 동기 블록으로 감싸기 (OkHttp 백그라운드 스레드에서 실행됨)
-            val token = runBlocking {
-                withTimeout(5_000) {  // 타임아웃 5초
-                    val res = authService.getTestToken(
-                        TestTokenRequest(USER_ID, EMAIL)
-                    )
-                    if (!res.isSuccess) null else res.result.accessToken
+//            // suspend 호출을 동기 블록으로 감싸기 (OkHttp 백그라운드 스레드에서 실행됨)
+//            val token = runBlocking {
+//                withTimeout(5_000) {  // 타임아웃 5초
+//                    val res = authService.getTestToken(
+//                        TestTokenRequest(USER_ID)
+//                    )
+//                    if (!res.isSuccess) null else res.result.accessToken
+//                }
+//            } ?: return null
+//
+//            // 새 토큰 저장
+//            TokenStore.accessToken = token
+//
+//            // 새 토큰으로 동일 요청 재시도
+//            response.request.newBuilder()
+//                .header("Authorization", "Bearer $token")
+//                .build()
+            val call = authService.getTestToken(TestTokenRequest(USER_ID))
+            val authResponse = call.execute()
+
+            if (authResponse.isSuccessful) {
+                // response.body()가 TestTokenResponse입니다.
+                // 클래스 구조에 따라 .result 혹은 .accessToken을 직접 참조하세요.
+                val loginResult = authResponse.body()?.result
+                val newHeaderToken = loginResult?.accessToken
+
+                if (newHeaderToken != null) {
+                    TokenStore.accessToken = newHeaderToken
+
+                    return response.request.newBuilder()
+                        .header("Authorization", "Bearer $newHeaderToken")
+                        .build()
                 }
-            } ?: return null
-
-            // 새 토큰 저장
-            TokenStore.accessToken = token
-
-            // 새 토큰으로 동일 요청 재시도
-            response.request.newBuilder()
-                .header("Authorization", "Bearer $token")
-                .build()
+            }
+            null
 
         } catch (_: Exception) {
             null

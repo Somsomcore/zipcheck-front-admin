@@ -94,8 +94,8 @@ fun FraudRegInquiryScreen(
     }
 
     Scaffold(
-        topBar = { CustomTopBar(title = "사기 접수 수락", navController = navController) },
         containerColor = White,
+        topBar = { CustomTopBar(title = "사기 접수 수락", navController = navController) },
     ) { paddingValues ->
         Column(
             modifier = Modifier

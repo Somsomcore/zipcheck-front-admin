@@ -1,10 +1,10 @@
 package com.zipcheck.android.ui.screen
 
-import android.R.id.tabs
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,11 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -41,16 +38,11 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zipcheck.android.R
-import com.zipcheck.android.ui.theme.BackGround
-import com.zipcheck.android.ui.theme.BtNavGray
-import com.zipcheck.android.ui.theme.MainBlue
 import com.zipcheck.android.ui.theme.White
 import com.zipcheck.android.ui.theme.ZipcheckfrontTheme
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import android.util.Log
@@ -66,52 +58,43 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.zIndex
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import com.zipcheck.android.data.RiskAnalysis.RiskAnalysisResult
+import com.zipcheck.android.data.model.riskAnalysis.RiskAnalysisResult
 import com.zipcheck.android.ui.Fraud.FraudRegInquiryDetailViewModel
-import com.zipcheck.android.ui.component.BottomNavItem
 import com.zipcheck.android.ui.component.BottomNavigationBar
-import com.zipcheck.android.ui.component.RiskAnalysisList
-import com.zipcheck.android.ui.component.SearchBarOverlay
 import com.zipcheck.android.ui.component.TopReportsCarousel
 import com.zipcheck.android.ui.theme.BGGray
 import com.zipcheck.android.ui.theme.Black
 import com.zipcheck.android.ui.theme.HomeBGLinear0
 import com.zipcheck.android.ui.theme.HomeBGLinear1
-import kotlinx.coroutines.launch
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.time.LocalDate
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zipcheck.android.ui.Fraud.FraudRegInquiryViewModel
 import com.zipcheck.android.ui.Fraud.ReportRepository
 import com.zipcheck.android.ui.Fraud.SimpleFactory
 import com.zipcheck.android.ui.network.RetrofitClient
+import java.security.MessageDigest
 
 class MainActivity : ComponentActivity() {
     @RequiresApi(Build.VERSION_CODES.O)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-//        try {
-//            val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
-//            for (signature in info.signatures!!) {
-//                val md: MessageDigest = MessageDigest.getInstance("SHA")
-//                md.update(signature.toByteArray())
-//                val keyHash = String(Base64.encode(md.digest(), Base64.NO_WRAP))
-//                Log.d("KeyHash", "키 해시: $keyHash")
-//            }
-//        } catch (e: Exception) {
-//            Log.e("KeyHash", "키 해시 얻기 실패", e)
-//        }
+                try {
+            val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            for (signature in info.signatures!!) {
+                val md: MessageDigest = MessageDigest.getInstance("SHA")
+                md.update(signature.toByteArray())
+                val keyHash = String(Base64.encode(md.digest(), Base64.NO_WRAP))
+                Log.d("KeyHash", "키 해시: $keyHash")
+            }
+        } catch (e: Exception) {
+            Log.e("KeyHash", "키 해시 얻기 실패", e)
+        }
 
         setContent {
             ZipcheckfrontTheme {
@@ -130,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     // NavController로 화면 전환 설정
                     NavHost(
                         navController = navController,
-                        startDestination = "fraudRegInquiry?showPopup=false", //main_screen
+                        startDestination = "login_screen",
                         modifier = Modifier
                             .padding(innerPadding)
                             .fillMaxSize()
@@ -156,16 +139,22 @@ class MainActivity : ComponentActivity() {
                                 navController.popBackStack()
                             }
                         }
+
                         composable(
                             "fraudRegInquiryDetail/{reportId}",
                             arguments = listOf(navArgument("reportId") { type = NavType.LongType })
                         ) { backStackEntry ->
                             LaunchedEffect(Unit) { showBottomBar.value = false }
 
+                            val context = LocalContext.current
                             val reportId = backStackEntry.arguments?.getLong("reportId") ?: -1L
 
                             // ✅ 공통 토큰 제공자 (로그인 붙이면 "Bearer $token" 리턴하게 바꿔주면 됨)
-                            val tokenProvider: () -> String = { "" }
+                            val tokenProvider: () -> String = {
+                                val prefs = context.getSharedPreferences("app_prefs", MODE_PRIVATE)
+                                val token = prefs.getString("access_token", "") ?: ""
+                                if (token.isNotEmpty()) "Bearer $token" else ""
+                            }
 
                             // ✅ remember로 repo 재생성 방지 + tokenProvider 전달
                             val detailRepo = remember {
@@ -198,10 +187,14 @@ class MainActivity : ComponentActivity() {
                         ) { backStackEntry ->
                             LaunchedEffect(Unit) { showBottomBar.value = false }
 
+                            val context = LocalContext.current
                             val showPopup = backStackEntry.arguments?.getString("showPopup") == "true"
 
-                            // ✅ 동일한 tokenProvider 재사용
-                            val tokenProvider: () -> String = { "" }
+                            val tokenProvider: () -> String = {
+                                val prefs = context.getSharedPreferences("app_prefs", MODE_PRIVATE)
+                                val token = prefs.getString("access_token", "") ?: ""
+                                if (token.isNotEmpty()) "Bearer $token" else ""
+                            }
 
                             // ✅ remember로 repo 고정 + tokenProvider 전달
                             val listRepo = remember {
@@ -223,256 +216,9 @@ class MainActivity : ComponentActivity() {
                                 viewModel = vm
                             )
                         }
-
-                        // MainScreen route
-                        composable("main_screen") {
-                            LaunchedEffect(Unit) {
-                                showBottomBar.value = true
-                            }
-                            MainScreen(navController = navController)
-                        }
                     }
                 }
             }
         }
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.O)
-@Composable
-fun MainScreen(
-    navController: NavHostController,
-    modifier: Modifier = Modifier
-
-) {
-    val homeBGLinear0 = HomeBGLinear0
-    val homeBGLinear1 = HomeBGLinear1
-
-    var query by remember { mutableStateOf("") }
-
-    val focusManager = LocalFocusManager.current
-    val scrollState = rememberScrollState()
-
-    val tabs = listOf("아파트", "오피스텔", "빌라")
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
-    val scope = rememberCoroutineScope()
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .background(BGGray)
-    ) {
-        Spacer(Modifier.height(16.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()                 // 상태바 피해서
-                .padding(horizontal = 16.dp)
-        ) {
-            // 배너 카드
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(230.dp)
-                    .clickable(onClick = {navController.navigate("register")}),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                elevation = CardDefaults.cardElevation(4.dp),
-            ) {
-                // Row 대신 Box로 배치 자유도 확보
-                Box(modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        brush = Brush.horizontalGradient(listOf(homeBGLinear0, homeBGLinear1))
-                    )
-                ) {
-
-                    // 좌측 텍스트
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 20.dp, top = 56.dp, end = 20.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            "내 보증금, 과연 안전할까?",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "사기 매물 등록 하기 ", // > 문자 제거
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White
-                            )
-                            // ✅ 오른쪽 화살표 아이콘 (적절한 리소스 ID로 변경해주세요. 예: R.drawable.ic_arrow_right)
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_next), // 아이콘 리소스 ID
-                                contentDescription = "Go",
-                                tint = Color.White, // 흰색으로 틴트 적용
-                                modifier = Modifier.size(10.dp) // 텍스트 크기에 맞게 크기 조정
-                            )
-                        }
-                    }
-
-                    // ✅ 집 이미지는 Image로, 하단-오른쪽에 적당한 크기로
-                    Image(
-                        painter = painterResource(id = R.drawable.img_home),
-                        contentDescription = "House",
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(bottom = 24.dp)
-                            .size(140.dp),
-                        contentScale = ContentScale.Fit
-                    )
-
-                    // 🔔 종 아이콘 — 카드 우상단 ‘안쪽’에 겹치게
-                    val interaction = remember { MutableInteractionSource() }
-                    Card(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)               // 카드 우상단
-                            .padding(top = 12.dp, end = 12.dp)     // 모서리에서 살짝 안쪽으로
-                            .size(40.dp)                           // 배경 캡슐 크기
-                            .clickable(                            // 클릭 리플/배경 제거(원하면)
-                                interactionSource = interaction,
-                                indication = null
-                            ) { /* TODO: 알림 화면 이동 */ },
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color.Transparent
-                        )
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_noti),
-                                contentDescription = "Notification",
-                                tint = Color.Unspecified,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            SearchBarOverlay(
-                query = query,
-                onQueryChange = { query = it },
-                onSearch = {
-                    // TODO: 여기서 카카오 장소검색/지오코딩 호출 후
-                    // 결과 좌표로 map.moveCamera(...) 하면 끝!
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset(y = 24.dp)       // 겹치는 정도 조절 (원하는 만큼 +/−)
-                    .zIndex(1f)              // 배너 위에 보이도록
-                    .fillMaxWidth(0.9f)
-                    .pointerInput(Unit) {
-                        // `detectTapGestures`를 사용해 탭(터치)이 발생했을 때 키보드를 내립니다.
-                        detectTapGestures(onTap = {
-                            focusManager.clearFocus()
-                        })
-                    },
-                leadingIcon = {
-                    Icon(
-                        painterResource(id = R.drawable.logo_zipcheck),
-                        contentDescription = "로고",
-                        modifier = Modifier.size(39.dp),
-                        tint = Color.Unspecified
-                    )
-                },
-                trailingIcon = {
-                    Icon(
-                        painterResource(id = R.drawable.ic_home_search),
-                        contentDescription = "지우기",
-                        modifier = Modifier
-                            .size(20.dp)
-                    )
-                }
-            )
-        }
-
-        Spacer(Modifier.height(50.dp))
-
-        // 3) 피해 신고 집중 접수 주소지 TOP: K/지 Placeholder
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            Text(
-                "피해 신고 집중 접수 주소지 TOP 5",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.Black
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            TopReportsCarousel(
-                tabs = listOf("아파트", "오피스텔", "빌라", "4", "5"),
-                autoScrollMillis = 3500L // 자동 넘김 주기
-            )
-        }
-
-        Spacer(Modifier.height(32.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "최근 실행한 위험도 분석",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Black
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_next),
-                    contentDescription = "next",
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable { navController.navigate("risk_analysis_record") } // 클릭 시 이전 화면으로 돌아감
-                )
-            }
-
-        }
-
-        val sampleResults = listOf(
-            RiskAnalysisResult(
-                id = 1,
-                address = "경기도 구리시 인창2로 65 (인창동)",
-                apartment = "힐스테이트 구리역 105동 1604호",
-                riskPercentage = 88,
-                riskLevel = "아주 위험",
-                note = "유사 매물 대비 보증금이 10% 높습니다",
-                date = LocalDate.of(2025, 9, 14)
-            ),
-            RiskAnalysisResult(
-                id = 2,
-                address = "경기도 구리시 인창2로 65 (인창동)",
-                apartment = "힐스테이트 구리역 105동 1604호",
-                riskPercentage = 60,
-                riskLevel = "의심",
-                note = "유사 매물 대비 보증금이 10% 높습니다",
-                date = LocalDate.of(2025, 9, 14)
-            )
-            // 여기에 추가 결과들을 넣을 수 있습니다.
-        )
-
-        // case 1: 결과 2개 + 추가 카드 1개
-        RiskAnalysisList(
-            results = sampleResults,
-            onAddClicked = { navController.navigate("search_") },
-            onItemClicked = { result -> println("Clicked: ${result.address}") },
-            navController = navController
-        )
     }
 }

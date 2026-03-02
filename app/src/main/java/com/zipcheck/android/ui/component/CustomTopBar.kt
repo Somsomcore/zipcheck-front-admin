@@ -33,7 +33,6 @@ fun CustomTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .padding(vertical = 16.dp)
             .background(White),
         contentAlignment = Alignment.Center
     ) {
@@ -43,9 +42,9 @@ fun CustomTopBar(
             contentDescription = "Back",
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .padding(start = 16.dp)
                 .size(24.dp)
-                .padding(start = 4.dp)
-                .clickable { navController.popBackStack() } // 클릭 시 이전 화면으로 돌아감
+                .clickable { navController.popBackStack() },
         )
         // 화면 제목
         Text(

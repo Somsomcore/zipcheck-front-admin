@@ -59,6 +59,8 @@ import com.zipcheck.android.ui.theme.MainBlue
 import com.zipcheck.android.ui.Fraud.FraudRegInquiryDetailViewModel
 import kotlinx.coroutines.withContext
 import android.util.Log
+import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.viewinterop.AndroidView
@@ -89,22 +91,41 @@ fun FraudRegInquiryDetailScreen(
     reportId: Long,
     viewModel: FraudRegInquiryDetailViewModel
 ) {
-    val ui = viewModel.ui.collectAsStateWithLifecycle().value
     val context = LocalContext.current // ⬅️ Composable 스코프에서 미리 뽑아온다 (hoist)
+    // BottomSheetScaffold 상태 관리
+    val scaffoldState = rememberBottomSheetScaffoldState()
 
     LaunchedEffect(reportId) {
         viewModel.load(reportId)
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var showSheet by remember { mutableStateOf(true) }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var showRejectDialog by remember { mutableStateOf(false) }
     var rejectReason by remember { mutableStateOf("") }
 
-    Scaffold(
+    BottomSheetScaffold(
+        scaffoldState = scaffoldState,
         topBar = { CustomTopBar("사기 접수 수락", navController) },
-        containerColor = White,
+        sheetContainerColor = White,
+        sheetPeekHeight = 150.dp, // 시트를 내렸을 때 남겨둘 높이
+        sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        sheetContent = {
+            // 바텀시트 내용 영역
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.8f) // 최대 확장 시 높이 조절
+            ) {
+                DetailSheetScrollableContent(
+                    context = context,
+                    viewModel = viewModel,
+                    onDenyClick = { showRejectDialog = true },
+                    onAcceptClick = { showConfirmDialog = true }
+                )
+            }
+        }
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -114,88 +135,6 @@ fun FraudRegInquiryDetailScreen(
         ) {
             // 지도 자리(외부 SDK 제거한 플레이스홀더)
             MapSection(viewModel)
-
-            if (showSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showSheet = false },
-                    sheetState = sheetState,
-                    containerColor = White,
-                ) {
-                    when {
-                        ui.isLoading -> {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(120.dp),
-                                contentAlignment = Alignment.Center
-                            ) { androidx.compose.material3.CircularProgressIndicator() }
-                        }
-                        ui.error != null -> {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp)
-                            ) { Text("오류: ${ui.error}", color = Color.Red) }
-                        }
-                        ui.detail != null -> {
-                            val d = ui.detail
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                AddressSection(
-                                    reportStatus = when (d.classification) {
-                                        1 -> "깡통전세"
-                                        else -> "분류:${d.classification}"
-                                    },
-                                    addressRoad = d.addr,
-                                    addressDetail = d.addrDetail ?: ""
-                                )
-
-                                Spacer(Modifier.height(10.dp))
-
-                                ReportInfoSection(
-                                    name = d.name,
-                                    reportDate = d.createdAt.take(10).replace("-", "."),
-                                    contractTypeText = when (d.contractType) {
-                                        1 -> "전세금"
-                                        2 -> "월세보증금"
-                                        else -> "기타"
-                                    },
-                                    contractDate = (d.contractAt ?: "").take(10).replace("-", "."),
-                                    recognitionDate = (d.recognitionAt ?: "").take(10).replace("-", ".")
-                                )
-
-                                Spacer(Modifier.height(10.dp))
-
-                                ContentSection(content = d.content ?: "")
-
-                                Spacer(Modifier.height(24.dp))
-
-                                EvidenceSection_DownloadWithApi(
-                                    fileName = "evidence_${d.reportId}.pdf",
-                                    onDownload = {
-                                        // ⬇️ ViewModel의 실제 메서드명에 맞춰 호출
-                                        viewModel.downloadPdfWithDownloadManager(
-                                            context = context,
-                                            documentKey = d.documentKey,
-                                            fileName = "evidence_${d.reportId}.pdf"
-                                        )
-                                    }
-                                )
-
-                                Spacer(Modifier.height(24.dp))
-
-                                BottomActionButtons(
-                                    onDenyClick = { showRejectDialog = true },
-                                    onAcceptClick = { showConfirmDialog = true }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             // 수락 확인 다이얼로그
             if (showConfirmDialog) {
@@ -254,52 +193,183 @@ fun FraudRegInquiryDetailScreen(
                 }
             }
 
-            // 반려 사유 입력
+            // 반려 사유 옵션 리스트
+            val rejectionOptions = listOf(
+                "근거 자료 신뢰성 및 타당성 미흡",
+                "거짓정보 포함",
+                "욕설/비하/혐오/차별적 표현",
+                "스팸홍보/도배",
+                "불법정보 포함",
+                "유출/사칭/사기"
+            )
+            var selectedReason by remember { mutableStateOf("") } // 선택된 사유 상태
+
             if (showRejectDialog) {
                 BasicAlertDialog(onDismissRequest = { showRejectDialog = false }) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = White) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                        ) {
-                            Text("반려 사유를 입력하세요", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = rejectReason,
-                                onValueChange = { rejectReason = it },
-                                placeholder = { Text("예: 근거 자료 신뢰성 미흡") },
-                                modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(24.dp), // 이미지처럼 둥근 모서리
+                        color = White,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // 1. 제목
+                            Text(
+                                text = "반려 사유 선택",
+                                fontSize = 18.sp,
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(vertical = 24.dp)
                             )
-                            Spacer(Modifier.height(16.dp))
-                            Row(Modifier.fillMaxWidth()) {
-                                OutlinedButton(
-                                    onClick = { showRejectDialog = false },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("취소") }
 
-                                Spacer(Modifier.height(0.dp))
+                            // 2. 사유 목록
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                rejectionOptions.forEachIndexed { index, reason ->
+                                    val isSelected = selectedReason == reason
 
-                                Button(
-                                    onClick = {
-                                        val trimmed = rejectReason.trim()
-                                        if (trimmed.isEmpty() || trimmed.equals("string", ignoreCase = true)) return@Button
-                                        viewModel.reject(reportId, trimmed) {
-                                            navController.navigate("fraudRegInquiry?showPopup=true") {
-                                                launchSingleTop = true
-                                                popUpTo("fraudRegInquiry") { inclusive = true }
+                                    // 각 항목 (클릭 가능)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedReason = reason }
+                                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        // 커스텀 라디오 버튼 아이콘
+                                        androidx.compose.material3.Icon(
+                                            painter = painterResource(
+                                                id = if (isSelected) R.drawable.ic_radio_selected else R.drawable.ic_radio_unselected
+                                                // ⚠️ 해당 아이콘 리소스가 없다면 기본 RadioButton 컴포넌트를 사용하세요.
+                                            ),
+                                            contentDescription = null,
+                                            tint = if (isSelected) MainBlue else Color(0xFFD1D5D9),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+
+                                        Spacer(Modifier.size(12.dp))
+
+                                        Text(
+                                            text = reason,
+                                            color = if (isSelected) MainBlue else Color.Black,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+
+                                    // 항목 사이 구분선 (마지막 항목 제외)
+                                    if (index < rejectionOptions.lastIndex) {
+                                        androidx.compose.material3.HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 24.dp),
+                                            thickness = 0.5.dp,
+                                            color = Color(0xFFF1F2F4)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(24.dp))
+
+                            // 3. 하단 버튼 (취소 | 확인)
+                            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = Color(0xFFF1F2F4))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(60.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // 취소 버튼
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable { showRejectDialog = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("취소", fontSize = 16.sp, color = Color.Black)
+                                }
+
+                                // 수직 구분선
+                                Box(modifier = Modifier.size(1.dp, 30.dp).background(Color(0xFFF1F2F4)))
+
+                                // 확인 버튼
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(if (selectedReason.isNotEmpty()) MainBlue else Color.White)
+                                        .clickable(enabled = selectedReason.isNotEmpty()) {
+                                            viewModel.reject(reportId, selectedReason) {
+                                                navController.navigate("fraudRegInquiry?showPopup=true") {
+                                                    launchSingleTop = true
+                                                    popUpTo("fraudRegInquiry") { inclusive = true }
+                                                }
                                             }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MainBlue,
-                                        contentColor = Color.White
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "확인",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedReason.isNotEmpty()) Color.White else Color(0xFFD1D5D9)
                                     )
-                                ) { Text("반려 확정") }
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailSheetScrollableContent(
+    context: Context,
+    viewModel: FraudRegInquiryDetailViewModel,
+    onDenyClick: () -> Unit,
+    onAcceptClick: () -> Unit
+) {
+    val ui = viewModel.ui.collectAsStateWithLifecycle().value
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 32.dp) // 하단 여유 공간
+    ) {
+        when {
+            ui.isLoading -> {
+                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                }
+            }
+            ui.detail != null -> {
+                val d = ui.detail
+                AddressSection(
+                    reportStatus = if(d.classification == 1) "깡통전세" else "분류:${d.classification}",
+                    addressRoad = d.addr,
+                    addressDetail = d.addrDetail ?: ""
+                )
+                Spacer(Modifier.height(10.dp))
+                ReportInfoSection(
+                    name = d.name,
+                    reportDate = d.createdAt.take(10).replace("-", "."),
+                    contractTypeText = if(d.contractType == 1) "전세금" else "월세보증금",
+                    contractDate = (d.contractAt ?: "").take(10).replace("-", "."),
+                    recognitionDate = (d.recognitionAt ?: "").take(10).replace("-", ".")
+                )
+                Spacer(Modifier.height(10.dp))
+                ContentSection(content = d.content ?: "")
+                Spacer(Modifier.height(24.dp))
+                EvidenceSection_DownloadWithApi(
+                    fileName = "evidence_${d.reportId}.pdf",
+                    onDownload = {
+                        viewModel.downloadPdfWithDownloadManager(context, d.documentKey, "evidence_${d.reportId}.pdf")
+                    }
+                )
+                if (d.isRegistration == "PENDING") {
+                    Spacer(Modifier.height(24.dp))
+                    BottomActionButtons(
+                        onDenyClick = onDenyClick,
+                        onAcceptClick = onAcceptClick
+                    )
                 }
             }
         }
@@ -417,7 +487,7 @@ private fun AddressSection(
     addressRoad: String?,
     addressDetail: String
 ) {
-    Column(modifier = Modifier.padding(top = 20.dp)) {
+    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
                 text = reportStatus,
@@ -523,6 +593,7 @@ private fun ContentSection(content: String) {
         modifier = Modifier
             .height(90.dp)
             .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp)
     ) {
         Card(
             modifier = Modifier
@@ -546,7 +617,11 @@ private fun EvidenceSection_DownloadWithApi(
     fileName: String,
     onDownload: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, )
+    ) {
         Text("근거 자료", style = MaterialTheme.typography.bodySmall.copy(color = PlaceholderGray))
         Spacer(Modifier.height(10.dp))
         Card(
@@ -590,7 +665,7 @@ private fun BottomActionButtons(
         modifier = Modifier
             .fillMaxWidth()
             .background(White)
-            .padding()
+            .padding(start = 16.dp, end = 16.dp, )
     ) {
         OutlinedButton(
             onClick = onDenyClick,
@@ -618,63 +693,111 @@ private fun BottomActionButtons(
         }
     }
 }
+
 @Composable
 fun MapSection(viewModel: FraudRegInquiryDetailViewModel) {
     val context = LocalContext.current
+    val ui = viewModel.ui.collectAsStateWithLifecycle().value
+    val detail = ui.detail
 
-    // 1) MapView는 remember로 1회만 생성
+    // 1) MapView 인스턴스 유지
     val mapView = remember { MapView(context) }
+    var kakaoMapInstance by remember { mutableStateOf<KakaoMap?>(null) }
 
-    // 2) 주소를 위경도로 바꿔서 카메라 이동 (기본은 서울시청)
-    var targetLatLng by remember {
-        // detail이 null이 아님을 보장하므로, 초기값으로 해당 주소의 좌표 계산을 시작합니다.
-        mutableStateOf(com.kakao.vectormap.LatLng.from(37.5665, 126.9780))
+    // 2) 주소 -> 좌표 변환 (IO 스레드)
+    var targetLatLng by remember { mutableStateOf(LatLng.from(37.5665, 126.9780)) }
+
+    // 핵심 수정: LaunchedEffect의 Key에 kakaoMapInstance를 추가해야 합니다.
+    LaunchedEffect(detail?.addr, kakaoMapInstance) {
+        val address = detail?.addr
+        val map = kakaoMapInstance
+
+        Log.d("MapDebug", "LaunchedEffect 실행 - 주소: $address, 지도객체존재: ${map != null}")
+
+        if (address == null || map == null) {
+            Log.w("MapDebug", "주소 또는 지도 객체가 준비되지 않아 중단합니다.")
+            return@LaunchedEffect
+        }
+
+        try {
+            Log.d("MapDebug", "지오코딩 시작: $address")
+            val addresses = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Geocoder(context, Locale.getDefault()).getFromLocationName(address, 1)
+            }
+
+            if (addresses.isNullOrEmpty()) {
+                Log.e("MapDebug", "지오코딩 결과가 없습니다.")
+            } else {
+                val addr = addresses[0]
+                val newPos = LatLng.from(addr.latitude, addr.longitude)
+                Log.d("MapDebug", "좌표 변환 성공: ${newPos.latitude}, ${newPos.longitude}")
+
+                // 카메라 이동
+                map.moveCamera(CameraUpdateFactory.newCenterPosition(newPos, 15))
+
+                // 마커 추가
+                addCustomMarker(map, newPos)
+            }
+        } catch (e: Exception) {
+            Log.e("MapDebug", "지오코딩 중 에러 발생: ${e.message}", e)
+        }
     }
-    val detail = viewModel.ui.collectAsStateWithLifecycle().value.detail
-
-    // 4) 주소 → 좌표 변환 (IO에서 처리) - detail.addr이 변경될 때만 실행
-    LaunchedEffect(detail?.addr) {
-        val address = detail?.addr // detail이 null이 아님을 확인했으므로 안전하게 접근 가능
-
-        runCatching {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                Geocoder(context, Locale.getDefault())
-                    .getFromLocationName(address ?: "인천광역시 중구", 1)
-            }?.firstOrNull()?.let { addr ->
-                targetLatLng = com.kakao.vectormap.LatLng.from(addr.latitude, addr.longitude)
-            } ?: Log.w("MapSection", "Geocoding failed for address: $address")
-        }.onFailure { e ->
-            Log.e("MapSection", "Geocoding exception for $address: ${e.message}", e)
+    // 3) MapView 생명주기 관리 (딱 한 번만 start)
+    DisposableEffect(mapView) {
+        mapView.start(object : MapLifeCycleCallback() {
+            override fun onMapDestroy() {}
+            override fun onMapError(e: Exception?) { Log.e("Map", "Error: ${e?.message}") }
+        }, object : KakaoMapReadyCallback() {
+            override fun onMapReady(map: KakaoMap) {
+                kakaoMapInstance = map
+            }
+        })
+        onDispose {
+            // ⚠️ finish()는 뷰가 완전히 파괴될 때만 호출
+            mapView.pause()
         }
     }
 
-    // 3) 실제 지도 뷰
+    // 4) 실제 UI 렌더링
     AndroidView(
         modifier = Modifier
             .fillMaxWidth()
-            .height(250.dp)
+            .fillMaxHeight()
             .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)),
         factory = { mapView }
     )
-
-    // 4) MapView 생명주기: start / stop 만! (pause/resume 쓰지 말기)
-    DisposableEffect(targetLatLng) {
-        mapView.start(
-            object : MapLifeCycleCallback() {
-                override fun onMapDestroy() { /* no-op */ }
-                override fun onMapError(error: Exception?) {
-                    Log.e("Map", "Kakao Map error: ${error?.message}", error)
-                }
-            },
-            object : KakaoMapReadyCallback() {
-                override fun onMapReady(map: KakaoMap) {
-                    map.moveCamera(
-                        CameraUpdateFactory.newCenterPosition(targetLatLng)
-                    )
-                }
-            }
-        )
-        onDispose { mapView.finish() }
-    }
 }
 
+private fun addCustomMarker(map: KakaoMap, position: LatLng) {
+    Log.d("MapDebug", "addCustomMarker 호출됨 - 좌표: $position")
+    val manager = map.labelManager ?: run {
+        Log.e("MapDebug", "labelManager가 null입니다.")
+        return
+    }
+    val layer = manager.layer ?: run {
+        Log.e("MapDebug", "layer가 null입니다.")
+        return
+    }
+
+    layer.removeAll()
+
+    try {
+        val style = manager.addLabelStyles(
+            com.kakao.vectormap.label.LabelStyles.from(
+                com.kakao.vectormap.label.LabelStyle.from(R.drawable.icon_pin)
+                    .setAnchorPoint(0.5f, 1.0f)
+                    .setApplyDpScale(true)
+            )
+        )
+
+        layer.addLabel(
+            com.kakao.vectormap.label.LabelOptions.from(position)
+                .setStyles(style)
+                .setVisible(true) // 명시적 가시성 설정
+                .setRank(1)
+        )
+        Log.d("MapDebug", "마커가 지도에 추가되었습니다.")
+    } catch (e: Exception) {
+        Log.e("MapDebug", "마커 추가 중 에러: ${e.message}", e)
+    }
+}
